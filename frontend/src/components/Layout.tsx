@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, type ReactNode } from 'react'
-import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { useQuoteStream, useQuoteStreamStatus } from '@/lib/useQuoteStream'
@@ -427,32 +427,27 @@ function MonitorBadge({ active }: { active: boolean }) {
 }
 
 function SidebarIndexQuotes({ rows, items }: { rows: IndexQuote[] | undefined; items: readonly CoreIndex[] }) {
-  if (items.length === 0) return null
+  const { pathname, search } = useLocation()
+  const selected = pathname === '/indices' ? new URLSearchParams(search).get('symbol') || items[0]?.symbol : null
   const quoteBySymbol = new Map((rows ?? []).map(q => [q.symbol, q]))
   return (
-    <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-border/60 pt-2">
+    <div className="tsp-sidebar-indices" aria-label="四大指数" role="group">
       {items.map(item => {
         const q = quoteBySymbol.get(item.symbol)
         const value = q?.last_price ?? q?.close
         const pct = q?.change_pct
         return (
-          <NavLink
+          <Link
             key={item.symbol}
             to={`/indices?symbol=${encodeURIComponent(item.symbol)}`}
-            className="block rounded bg-elevated/60 px-1.5 py-1.5 transition-colors hover:bg-elevated"
+            aria-current={selected === item.symbol ? 'page' : undefined}
+            className="tsp-sidebar-index"
             title={`${item.name} ${item.symbol}`}
           >
-            {/* 名称不换行 + 涨跌幅不压缩: 两列布局下单卡内容区仅 85px,
-                「上证指数」41px + 涨跌幅 36px 已接近占满, 任其收缩或换行会把
-                指数名折成两行 (曾出现「上证指/数」)。px-1.5 是为此留出的余量。 */}
-            <div className="flex items-center justify-between gap-1">
-              <span className="min-w-0 truncate text-[10px] text-secondary">{item.name}</span>
-              <span className={`shrink-0 text-[10px] font-mono ${indexPctClass(pct)}`}>{fmtIndexPct(pct)}</span>
-            </div>
-            <div className={`mt-0.5 truncate font-mono text-[10px] text-muted`}>
-              {fmtIndexValue(value)}
-            </div>
-          </NavLink>
+            <span className="truncate text-secondary tsp-sidebar-index-name">{item.name}</span>
+            <span className={cn('shrink-0 font-mono text-[10px] tabular-nums tsp-sidebar-index-pct', indexPctClass(pct))}>{fmtIndexPct(pct)}</span>
+            <span className="truncate font-mono text-[10px] tabular-nums text-foreground tsp-sidebar-index-value">{fmtIndexValue(value)}</span>
+          </Link>
         )
       })}
     </div>
