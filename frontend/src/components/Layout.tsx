@@ -142,9 +142,9 @@ function SidebarIndexQuotes({ rows, items }: { rows: IndexQuote[] | undefined; i
             className="tsp-sidebar-index"
             title={`${item.name} ${item.symbol}`}
           >
-            <span className="truncate text-secondary">{item.name}</span>
-            <span className="truncate text-right font-mono text-[10px] tabular-nums text-foreground">{fmtIndexValue(value)}</span>
-            <span className={cn('truncate text-right font-mono text-[10px] tabular-nums', indexPctClass(pct))}>{fmtIndexPct(pct)}</span>
+            <span className="truncate text-secondary tsp-sidebar-index-name">{item.name}</span>
+            <span className={cn('shrink-0 font-mono text-[10px] tabular-nums tsp-sidebar-index-pct', indexPctClass(pct))}>{fmtIndexPct(pct)}</span>
+            <span className="truncate font-mono text-[10px] tabular-nums text-foreground tsp-sidebar-index-value">{fmtIndexValue(value)}</span>
           </Link>
         )
       })}
