@@ -114,12 +114,12 @@ export function SidebarIndexIntraday({
                 className="tsp-sidebar-index"
                 title={`${item.name} ${item.symbol}`}
               >
-                <span className="truncate text-secondary">{item.name}</span>
-                <span className="truncate text-right font-mono text-[10px] tabular-nums text-foreground">
-                  {fmtIndexValue(value)}
-                </span>
-                <span className={cn('truncate text-right font-mono text-[10px] tabular-nums', indexPctClass(pct))}>
+                <span className="truncate text-secondary tsp-sidebar-index-name">{item.name}</span>
+                <span className={cn('shrink-0 font-mono text-[10px] tabular-nums tsp-sidebar-index-pct', indexPctClass(pct))}>
                   {fmtIndexPct(pct)}
+                </span>
+                <span className="truncate font-mono text-[10px] tabular-nums text-foreground tsp-sidebar-index-value">
+                  {fmtIndexValue(value)}
                 </span>
               </Link>
             )
@@ -133,12 +133,12 @@ export function SidebarIndexIntraday({
               className="tsp-sidebar-index w-full text-left cursor-pointer"
               title={`点击查看 ${item.name} 日内分时`}
             >
-              <span className="truncate text-secondary">{item.name}</span>
-              <span className="truncate text-right font-mono text-[10px] tabular-nums text-foreground">
-                {fmtIndexValue(value)}
-              </span>
-              <span className={cn('truncate text-right font-mono text-[10px] tabular-nums', indexPctClass(pct))}>
+              <span className="truncate text-secondary tsp-sidebar-index-name">{item.name}</span>
+              <span className={cn('shrink-0 font-mono text-[10px] tabular-nums tsp-sidebar-index-pct', indexPctClass(pct))}>
                 {fmtIndexPct(pct)}
+              </span>
+              <span className="truncate font-mono text-[10px] tabular-nums text-foreground tsp-sidebar-index-value">
+                {fmtIndexValue(value)}
               </span>
             </button>
           )
