@@ -144,7 +144,7 @@ class EntryInputData:
         try:
             if _digest(path) != file.digest:
                 raise ValueError("过滤数据版本校验失败")
-            return pl.read_parquet(path)
+            return pl.read_parquet(path, glob=False)
         except (OSError, pl.exceptions.PolarsError) as exc:
             raise ValueError("无法读取已固定的过滤数据") from exc
 
@@ -201,7 +201,7 @@ class EntryInputData:
                         except ValueError:
                             continue
                         if (lower <= day <= end and (covered is None or not covered[0] <= day <= covered[1])
-                                and next(partition.glob("*.parquet"), None)):
+                                and next((p for p in partition.glob("*.parquet") if not p.name.startswith(".")), None)):
                             rows[day] = datetime.combine(day, time(15), tzinfo=CN_TZ).astimezone(UTC)
             return pl.DataFrame(
                 sorted(rows.items()), schema={"date": pl.Date, "decision_at": pl.Datetime("us", "UTC")},
@@ -245,7 +245,7 @@ class EntryInputData:
             for path in files:
                 if path.is_symlink() or path.parent.is_symlink():
                     raise ValueError(f"扩展表「{config.label}」含有无效的历史分区路径")
-                scan = pl.scan_parquet(path)
+                scan = pl.scan_parquet(path, glob=False)
                 schema = scan.collect_schema()
                 columns = []
                 if not config.market_level:
@@ -294,7 +294,7 @@ class EntryInputData:
         )
 
     def freeze(self) -> str | None:
-        from app.tickflow.repository import replace_with_retry
+        from app.repository import replace_with_retry
 
         if not self._frames or self.version is not None:
             return self.version

@@ -63,13 +63,29 @@ class JsonDefinitionStore:
         return d
 
     def path(self, data_dir: Path, def_id: str) -> Path:
-        return self.dir(data_dir) / f"{def_id}.json"
+        raw_id = str(def_id or "")
+        if (
+            not raw_id
+            or raw_id in (".", "..")
+            or any(ch in raw_id for ch in ("/", "\\", "\x00", ":"))
+            or ".." in raw_id
+        ):
+            raise ValueError(f"非法的 {self.label} 标识: {def_id!r}")
+        base = self.dir(data_dir).resolve()
+        target = (base / f"{raw_id}.json").resolve()
+        if not target.is_relative_to(base) or target.parent != base:
+            raise ValueError(f"非法的 {self.label} 标识: {def_id!r}")
+        return target
 
     def fingerprint(self, data_dir: Path) -> tuple:
         """目录内匹配文件的 (文件名, mtime) 签名 — 创建/删除/编辑都会变化。"""
         try:
             return tuple(
-                sorted((f.name, f.stat().st_mtime_ns) for f in self.dir(data_dir).glob(self.glob_pattern))
+                sorted(
+                    (f.name, f.stat().st_mtime_ns)
+                    for f in self.dir(data_dir).glob(self.glob_pattern)
+                    if not f.name.startswith("._")
+                )
             )
         except OSError:
             return ()
@@ -81,6 +97,8 @@ class JsonDefinitionStore:
     def load_all(self, data_dir: Path) -> list[dict]:
         out: list[dict] = []
         for f in sorted(self.dir(data_dir).glob(self.glob_pattern)):
+            if f.name.startswith("._"):
+                continue
             try:
                 out.append(self._read(f))
             except Exception as e:  # noqa: BLE001 — 损坏隔离: 单文件失败只跳过告警

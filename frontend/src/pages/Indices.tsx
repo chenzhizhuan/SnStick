@@ -8,6 +8,7 @@ import { useCapabilities } from '@/lib/useSharedQueries'
 import type { OHLC } from '@/lib/chart-types'
 import { LightweightDaily } from '@/components/charts/LightweightDaily'
 import { LightweightIntraday } from '@/components/charts/LightweightIntraday'
+import { PageHeader } from '@/components/PageHeader'
 
 function defaultRange() {
   const now = new Date()
@@ -173,15 +174,12 @@ export function Indices() {
   }
 
   return (
-    <div className="h-full overflow-auto bg-base p-4">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">指数分析</h1>
-          <p className="mt-1 text-xs text-muted">
-            指数使用独立 kline_index_* parquet，不进入股票策略链路。
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+    <div className="flex h-full min-h-0 min-w-0 flex-col bg-base">
+      <PageHeader
+        title="指数"
+        subtitle="核心指数行情 · 日K与分时"
+        className="shrink-0 max-md:pl-16"
+        right={<div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           <button
             onClick={() => syncDaily.mutate()}
             disabled={syncDaily.isPending}
@@ -190,8 +188,15 @@ export function Indices() {
             {syncDaily.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             同步指数日K
           </button>
-        </div>
-      </div>
+          {syncDaily.isError && <span role="alert" className="text-xs text-danger">{syncDaily.error.message}</span>}
+          {!!syncDaily.data?.custom_coverage?.missing_symbol_days && <span role="status" className="text-xs text-warning">
+            指数日 K 还有 {syncDaily.data.custom_coverage.missing_symbol_days} 条待核实，最早 {syncDaily.data.custom_coverage.earliest_gap}
+          </span>}
+          {!!syncDaily.data?.custom_coverage?.missing && <span role="status" className="text-xs text-warning">
+            自定义源返回 {syncDaily.data.custom_coverage.received}/{syncDaily.data.custom_coverage.requested} 只
+          </span>}
+        </div>}
+      />
 
       <div className="grid grid-cols-[15rem_1fr] gap-4">
         <aside className="rounded-card border border-border bg-surface p-3">

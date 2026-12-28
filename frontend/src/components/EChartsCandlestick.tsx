@@ -5,6 +5,7 @@ import { fmtPct } from '@/lib/format'
 import * as echarts from 'echarts'
 import type { ECharts, EChartsOption } from 'echarts'
 import { drawingsToMarks, type DrawingObject } from '@/chart/drawings'
+import { isCandleBullish } from '@/lib/chart-types'
 
 export interface OHLC {
   date: string
@@ -98,6 +99,8 @@ export interface ChartMarker {
   date: string
   kind: 'buy' | 'sell' | 'neutral'
   label?: string
+  /** 回测成交标签: 只有明确的图上价格才能画成交点, 聚合交易只标日期。 */
+  trade?: { chartPrice?: number }
   /** 若为 true，标记放在蜡烛上方（如涨停连板标签）。 */
   above?: boolean
   /** 自定义标签颜色，覆盖默认的 kind 对应色。 */
@@ -117,6 +120,8 @@ export interface ChartPriceLine {
   color?: string
   start?: string
   end?: string
+  /** 分笔成交明细 (同价位多笔卖出时挂在同一价位线上)。 */
+  fills?: { date: string; minute: string; kind: 'buy' | 'sell'; text: string }[]
 }
 
 export interface StockInfo {
@@ -147,7 +152,7 @@ export interface SubChartDef {
   /** 构建 series 数组 */
   buildSeries: (data: OHLC[], context: SubChartContext) => any[]
   /** 构建信息栏文字 (当前数据行 -> 显示内容) */
-  buildInfo: (d: OHLC | null) => { label: string; color: string; value: string }[]
+  buildInfo: (d: OHLC | null, prev?: OHLC | null) => { label: string; color: string; value: string }[]
   /** Y 轴特殊配置 */
   yAxisConfig?: Record<string, any>
   /** 可选: 副图级 visualMap (预留钩子; seriesIndices 为本副图 series 的全局索引) */
@@ -618,7 +623,7 @@ export const SUB_CHARTS: SubChartDef[] = [
               value: d.volume ?? 0,
               volumeRatioLabel: ratio == null ? '' : fmtVolumeRatio(ratio, 1),
               itemStyle: {
-                color: d.close >= d.open ? 'rgba(240,68,56,0.6)' : 'rgba(18,183,106,0.6)',
+                color: isCandleBullish(d, data[index - 1]?.close) ? 'rgba(240,68,56,0.6)' : 'rgba(18,183,106,0.6)',
               },
             }
           }),
@@ -653,10 +658,10 @@ export const SUB_CHARTS: SubChartDef[] = [
         },
       ]
     },
-    buildInfo: (d) => {
+    buildInfo: (d, prev) => {
       if (!d) return []
       return [
-        { label: '量', color: d.close >= d.open ? '#C74040' : '#2D9B65', value: fmtVol(d.volume) },
+        { label: '量', color: isCandleBullish(d, prev?.close) ? '#C74040' : '#2D9B65', value: fmtVol(d.volume) },
       ]
     },
   },
@@ -1040,6 +1045,7 @@ function buildSubInfoGraphics(
   volumeCompare: VolumeCompareConfig,
 ): any[] {
   const d = infoIdx >= 0 && infoIdx < data.length ? data[infoIdx] : null
+  const prev = infoIdx > 0 && infoIdx < data.length ? data[infoIdx - 1] : null
   const graphics: any[] = []
   let curTop = subStartTop
 
@@ -1047,7 +1053,7 @@ function buildSubInfoGraphics(
     const def = SUB_CHARTS.find(s => s.key === key)
     if (!def) return
 
-    const items = def.buildInfo(d)
+    const items = def.buildInfo(d, prev)
     if (def.key === 'vol' && d) {
       const calcVolMa = (n: number) => {
         if (infoIdx < n - 1) return null

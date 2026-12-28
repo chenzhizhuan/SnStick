@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+from app.data_providers.capability_set import CapabilitySet
 from app.market_time import CN_TZ, cn_today
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import KlineRepository
+from app.parquet import parquet_glob
+from app.repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +52,8 @@ def repair_integrity_issues(repo, capset, issues, *, backup_dir: Path, on_progre
     import polars as pl
 
     from app.indicators.pipeline import recompute_daily_symbols
+    from app.repository import daily_dirname
     from app.services import daily_health, data_integrity, kline_sync
-    from app.tickflow.repository import daily_dirname
 
     root = Path(repo.store.data_dir)
     targets = plan_daily_repair(issues)
@@ -116,7 +117,7 @@ def repair_integrity_issues(repo, capset, issues, *, backup_dir: Path, on_progre
         for i, target in enumerate(targets):
             emit("sync_daily", 45 + int(10 * i / max(len(targets), 1)), f"写入已校验的 {target.day} 修补日K")
             table = daily_dirname(target.asset_type)
-            frame = pl.read_parquet(staging / table / f"date={target.day}/part.parquet")
+            frame = pl.read_parquet(staging / table / f"date={target.day}/part.parquet", glob=False)
             repo.replace_daily_rows(target.asset_type, target.day, frame,
                                     symbols=list(target.symbols) if target.symbols is not None else None,
                                     backup_dir=backup_dir / table / f"date={target.day}",
@@ -127,7 +128,6 @@ def repair_integrity_issues(repo, capset, issues, *, backup_dir: Path, on_progre
             if remaining is not None:
                 raise ValueError(f"{target.day} 日K仍未通过校验, 未进入指标计算")
             daily_health.record_scan(root, [], assets=[target.asset_type], start=target.day, end=target.day)
-            repo.refresh_view(table, str(root / table / "**/*.parquet"))
 
         # 每只股票各自的最早异常日起点; 只有无法定位的整日异常才扩大到整类资产。
         handled = {(data_integrity.TABLE_FAMILY[i.table], i.day.isoformat()) for i in issues}
@@ -158,6 +158,12 @@ def repair_integrity_issues(repo, capset, issues, *, backup_dir: Path, on_progre
             daily_health.mark_enriched_ready(root, asset, start=start, symbols=selected,
                                              days=handled_days[asset])
 
+        # 在重算后按资产刷新。若更早的分区损坏，先让重算定位它，避免视图绑定失败掩盖原因。
+        # 即使只剩本地续修，也要确认查询已能使用修好的文件。
+        for asset in assets:
+            table = daily_dirname(asset)
+            if not repo.refresh_view(table, parquet_glob(root / table)):
+                raise RuntimeError(f"{daily_health.ASSET_LABELS[asset]}日K视图刷新失败，请检查数据目录后继续重算")
         _refresh_repair_dependents(repo, entries, assets, emit)
         for asset in assets:
             day = min(date.fromisoformat(e["day"]) for e in entries if e["asset_type"] == asset)

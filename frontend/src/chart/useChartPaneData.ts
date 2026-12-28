@@ -161,7 +161,7 @@ function useDailySourced(symbol: string, enabled: boolean, plusLookback: number 
       : plusLookback
         ? QK.chartKlineDaily4h(symbol, adjust)
         : QK.chartKlineDaily(symbol, DAILY_FETCH_DAYS, adjust),
-    queryFn: () => api.klineDaily(symbol, DAILY_FETCH_DAYS, undefined, undefined, plusLookback, ryBarMinutes, agg, adjust),
+    queryFn: () => api.klineDaily(symbol, DAILY_FETCH_DAYS, undefined, undefined, undefined, false, false, plusLookback, ryBarMinutes, agg, adjust),
     staleTime: Infinity,
     gcTime: 10 * 60_000,
   })
@@ -178,7 +178,7 @@ function useDailySourced(symbol: string, enabled: boolean, plusLookback: number 
       : agg
         ? (['chart', 'kline-daily-extra-agg', symbol, agg, adjust, lastRange?.start ?? '', lastRange?.end ?? ''] as const)
         : QK.chartKlineDailyExtra(symbol, lastRange?.start ?? '', lastRange?.end ?? '', adjust),
-    queryFn: () => api.klineDaily(symbol, 0, { start: lastRange!.start, end: lastRange!.end }, undefined, plusLookback, ryBarMinutes, agg, adjust),
+    queryFn: () => api.klineDaily(symbol, 0, { start: lastRange!.start, end: lastRange!.end }, undefined, undefined, false, false, plusLookback, ryBarMinutes, agg, adjust),
     staleTime: Infinity,
     gcTime: 10 * 60_000,
   })
