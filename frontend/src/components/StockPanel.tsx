@@ -24,6 +24,12 @@ interface Props {
   className?: string
   /** 当用户点击蜡烛选中日期时回调（用于外部自动开启分时图）。 */
   onSelectDate?: (date: string) => void
+  /** 回放等场景可控制分时日期；未传时沿用自动选择最新日的行为。 */
+  selectedDate?: string | null
+  /** 分时图收起回调（宿主自行控制 showIntraday 时传入）。 */
+  onIntradayClose?: () => void
+  /** 行情返回资产类型时回调（宿主用于价格精度等判定）。 */
+  onAssetType?: (assetType: 'stock' | 'etf' | 'index') => void
   /** 外部传入的日期范围 */
   dateRange?: { start: string; end: string }
   markers?: ChartMarker[]
@@ -63,6 +69,9 @@ export function StockPanel({
   showIntraday = true,
   className,
   onSelectDate,
+  selectedDate: controlledSelectedDate,
+  onIntradayClose,
+  onAssetType,
   dateRange: externalDateRange,
   markers,
   ranges,
@@ -84,7 +93,9 @@ export function StockPanel({
   addedDate,
 }: Props) {
   const [linkedPrice, setLinkedPrice] = useState<number | null>(null)
-  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [internalSelectedDate, setSelectedDate] = useState<string | null>(null)
+  const selectedDate = controlledSelectedDate === undefined ? internalSelectedDate : controlledSelectedDate
+  const dateSelectedByUser = useRef(false)
   const [intradayDismissed, setIntradayDismissed] = useState(false)
   // 信息条指标配置提升到此层：同时供 StockInfoBar 渲染与 StockDailyKChart 请求 ext 数据
   const [fields, setFields] = useState<ColumnConfig[]>(loadInfoFields)
@@ -120,8 +131,12 @@ export function StockPanel({
   const rows = useMemo(() => toOHLC(rawRows), [rawRows])
   const stockInfo = kline.data?.stock_info
   const name = kline.data?.name
+  useEffect(() => {
+    if (kline.data?.asset_type) onAssetType?.(kline.data.asset_type)
+  }, [kline.data?.asset_type, onAssetType])
 
   const handleDateClick = useCallback((date: string) => {
+    dateSelectedByUser.current = true
     setSelectedDate(date)
     setIntradayDismissed(false)
     onSelectDate?.(date)
@@ -163,16 +178,17 @@ export function StockPanel({
   useEffect(() => {
     if (prevSymbol.current === symbol) return
     prevSymbol.current = symbol
+    dateSelectedByUser.current = false
     setSelectedDate(null)
     setLinkedPrice(null)
   }, [symbol])
 
-  // 当分时开启、无选中日期时，自动选中最新日期
+  // 当分时开启、无选中日期时，自动选中最新日期（受控日期或用户已手动选日时不覆盖）
   useEffect(() => {
-    if (showIntraday && !selectedDate && rows.length > 0) {
+    if (controlledSelectedDate === undefined && showIntraday && !dateSelectedByUser.current && rows.length > 0 && selectedDate !== rows[rows.length - 1].date) {
       setSelectedDate(rows[rows.length - 1].date)
     }
-  }, [showIntraday, selectedDate, rows])
+  }, [controlledSelectedDate, showIntraday, selectedDate, rows])
 
   const selectedIdx = selectedDate ? rows.findIndex(r => r.date === selectedDate) : -1
   const selectedRow = selectedIdx >= 0 ? rows[selectedIdx] : undefined
@@ -227,7 +243,7 @@ export function StockPanel({
         {showIntraday && selectedDate && !intradayDismissed && (
           <div className="relative flex-1 min-w-0 border-l border-border pl-3">
             <button
-              onClick={() => setIntradayDismissed(true)}
+              onClick={() => onIntradayClose ? onIntradayClose() : setIntradayDismissed(true)}
               className="absolute -left-1.5 -top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface text-muted shadow-sm transition-colors hover:text-foreground hover:bg-elevated"
               title="收起分时图"
               aria-label="收起分时图"

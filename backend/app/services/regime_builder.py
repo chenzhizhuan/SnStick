@@ -21,6 +21,7 @@ from pathlib import Path
 import polars as pl
 
 from app.market_time import cn_today
+from app.parquet import parquet_glob
 from app.services.fs_utils import atomic_write_parquet
 
 logger = logging.getLogger(__name__)
@@ -92,9 +93,10 @@ def _compute_subscores(metrics: dict) -> dict:
     )
 
     # 投机维度
+    seal_rate = metrics.get("seal_rate")
     speculation = (
         _score(metrics.get("limit_up", 0), 35, 97) * 0.30     # 涨停数 p15/p85
-        + _score((metrics.get("seal_rate", 0.5) or 0.5) * 100, 57, 75) * 0.40  # 封板率 p15/p85
+        + _score(50 if seal_rate is None else seal_rate * 100, 57, 75) * 0.40  # 封板率 p15/p85
         + _score(metrics.get("max_consecutive", 0), 4, 9) * 0.30  # 连板高度 p15/p85
     )
 
@@ -105,9 +107,10 @@ def _compute_subscores(metrics: dict) -> dict:
     resilience = 100 - _score(metrics.get("strong_down_pct", 0), 2, 18)
 
     # 趋势维度
+    above_ma20 = metrics.get("above_ma20_pct")
     trend = (
         _score(metrics.get("index_pct", 0) * 100, -2.5, 2.5) * 0.50  # 指数涨幅(对称)
-        + _score((metrics.get("above_ma20_pct", 0.5) or 0.5) * 100, 22, 76) * 0.50  # MA20上方 p15/p85
+        + _score(50 if above_ma20 is None else above_ma20 * 100, 22, 76) * 0.50  # MA20上方 p15/p85
     )
 
     score = (
@@ -279,7 +282,7 @@ def _aggregate_daily(df: pl.DataFrame, index_pct_map: dict | None = None) -> pl.
             "down_count": down,
             "up_ratio": (up / down) if down > 0 else (float(up) if up > 0 else 1.0),
             "index_pct": index_pct_map.get(r["date"], 0.0),
-            "above_ma20_pct": ma20_above,
+            "above_ma20_pct": ma20_above if valid_cnt else None,
             "total_amount": r.get("total_amount", 0) or 0,
             "avg_turnover": r.get("avg_amount", 0) or 0,
             # 新模型所需(对齐看板)
@@ -323,7 +326,8 @@ def _aggregate_daily(df: pl.DataFrame, index_pct_map: dict | None = None) -> pl.
             # 梯队指标(阶段判定所需); phase 由 refresh_phase_labels 统一重标
             **finalize_ladder_row(r),
         })
-    return pl.DataFrame(rows) if rows else pl.DataFrame()
+    # 晋级样本不足时可能连续上百天没有比率，不能把整列推断成 Null。
+    return pl.DataFrame(rows, schema_overrides={"promo_rate": pl.Float64}) if rows else pl.DataFrame()
 
 
 # 全量回填分批参数(控制内存峰值) —— 实际值从用户偏好读取(preferences.get_regime_*),
@@ -344,7 +348,7 @@ def _compute_batch(repo, enriched_dir, instruments, historical_shares,
     from datetime import timedelta
     from app.indicators.pipeline import compute_indicators, compute_limit_signals
     warmup_start = batch_start - timedelta(days=warmup_days)
-    df = pl.scan_parquet(enriched_dir / "**" / "*.parquet").filter(
+    df = pl.scan_parquet(parquet_glob(enriched_dir)).filter(
         (pl.col("date") >= warmup_start) & (pl.col("date") <= batch_end)
     ).collect()
     if df.is_empty():
@@ -355,7 +359,7 @@ def _compute_batch(repo, enriched_dir, instruments, historical_shares,
     if instruments is not None and not instruments.is_empty():
         df = compute_limit_signals(
             df, instruments,
-            needed={"signal_limit_up", "signal_limit_down", "signal_broken_limit_up"},
+            needed={"signal_limit_up", "signal_limit_down", "signal_broken_limit_up", "consecutive_limit_ups"},
             historical_shares=historical_shares,
         )
     # 晋级率需要昨日连板数: 在裁掉 warmup 之前先按 symbol 平移,
@@ -489,8 +493,9 @@ def run_regime_batch(repo, start: date, end: date) -> pl.DataFrame:
 
     # enriched 多日数据(优先缓存)。慢路径在每批内部完成过滤和日级聚合,
     # 避免把所有批次的个股明细同时保留到最终 group_by。
-    df = repo.get_enriched_range(start, end)
-    if df is None or df.is_empty():
+    # 缓存路径和分批重算一样，先用前一交易日算晋级率，再裁掉预热日。
+    df = repo.get_enriched_range(start, end, include_previous=True)
+    if df is None or df.is_empty() or "consecutive_limit_ups" not in df.columns:
         logger.info("regime batch: enriched cache miss [%s~%s], fallback to scan", start, end)
         result = _scan_enriched_fallback(
             repo,
@@ -508,7 +513,8 @@ def run_regime_batch(repo, start: date, end: date) -> pl.DataFrame:
     if df.is_empty():
         return pl.DataFrame()
 
-    return _aggregate_daily(df, index_pct_map)
+    result = _aggregate_daily(df, index_pct_map)
+    return result.filter(pl.col("date") >= start) if not result.is_empty() else result
 
 
 # ───────────────────────── 持久化(upsert) ─────────────────────────
@@ -537,7 +543,7 @@ def load_regime_history(data_dir: Path) -> pl.DataFrame:
     if _REGIME_HISTORY_CACHE is not None and sig == _REGIME_HISTORY_SIG:
         return _REGIME_HISTORY_CACHE
     try:
-        df = pl.read_parquet(p)
+        df = pl.read_parquet(p, glob=False)
         _REGIME_HISTORY_CACHE = df
         _REGIME_HISTORY_SIG = sig
         return df

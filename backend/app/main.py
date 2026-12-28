@@ -67,6 +67,7 @@ from app.extensions.loader import (
 )
 from app.frontend_static import FrontendStaticFiles, frontend_file_response
 from app.jobs import daily_pipeline
+from app.repository import DataStore, KlineRepository
 from app.services.daily_health import DailyIntegrityError
 from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
 from app.services.matrix_prewarm_owner import MatrixCachePrewarmOwner
@@ -76,7 +77,6 @@ from app.services.shared_work import WorkBusyError
 from app.startup_diagnostics import startup_phase
 from app.tickflow import client as tf_client
 from app.tickflow.policy import detect_capabilities
-from app.tickflow.repository import DataStore, KlineRepository
 
 logging.basicConfig(
     level=settings.log_level,
@@ -705,16 +705,24 @@ async def shared_work_busy_handler(request: Request, exc: WorkBusyError) -> JSON
                         headers={"Retry-After": "3"})
 
 
-# CORS: 允许局域网访问 (自托管场景, 放开所有来源)
-# 注: allow_credentials=True 与 allow_origins=['*'] 不能共存 (浏览器规范),
-# 本项目认证走 header (API Key), 不依赖 cookie, 故关闭 credentials 换取通配来源。
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+# CORS 允许来源白名单: 默认为空 (仅同源访问, 防止任意恶意网页跨域读/写本机面板)。
+# 生产/桌面/Docker/Vite 代理均天然同源; 局域网共享或独立外部前端通过
+# CORS_ALLOW_ORIGINS 显式配置 (逗号分隔, 不支持通配 *)。
+# 注: allow_credentials=True 与通配来源不能共存 (浏览器规范), 本项目认证走
+# header (API Key) / 会话, 不依赖跨域 cookie, 故关闭 credentials。
+_CORS_ALLOW_ORIGINS = tuple(
+    origin.strip().rstrip("/")
+    for origin in settings.cors_allow_origins.split(",")
+    if origin.strip() and origin.strip() != "*"
 )
+if _CORS_ALLOW_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(_CORS_ALLOW_ORIGINS),
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 # ================================================================
@@ -726,6 +734,7 @@ app.add_middleware(
 #   3. 已设密码              → 检查 session, 无效则 401(前端跳登录)
 # 白名单: /api/auth/* (设密码/登录本身)、/health 等探活。
 _AUTH_WHITELIST_PREFIX = ("/api/auth/",)
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _AUTH_WHITELIST_EXACT = (
     "/health",
     "/api/health",
@@ -766,6 +775,14 @@ async def auth_middleware(request: Request, call_next):
     # CORS 预检不带凭据, 直接放行 (CORSMiddleware 在外层应答)
     if request.method == "OPTIONS":
         return await call_next(request)
+    # 防跨站写请求 (CSRF / 恶意网页直打本机面板): 非 Bearer 写操作拒绝跨站 Origin / Sec-Fetch-Site
+    authz = request.headers.get("authorization", "")
+    if (
+        request.method in _MUTATING_METHODS
+        and not authz.startswith("Bearer ")
+        and auth_api.is_cross_origin_request(request, _CORS_ALLOW_ORIGINS)
+    ):
+        return JSONResponse(status_code=403, content={"detail": "拒绝跨站写请求"})
     # 白名单放行(设密码/登录/探活本身不拦)
     if path.startswith(_AUTH_WHITELIST_PREFIX) or path in _AUTH_WHITELIST_EXACT:
         return await call_next(request)
@@ -988,3 +1005,20 @@ def _register_static_routes(target: FastAPI, static_dir: Path) -> None:
 _static = Path(settings.static_dir)
 if _static.exists():
     _register_static_routes(app, _static)
+
+__all__ = [
+    "DataStore",
+    "KlineRepository",
+    "MiningProcessLock",
+    "QuoteService",
+    "_application_lifespan",
+    "_register_static_routes",
+    "app",
+    "auth_middleware",
+    "capability_denied_handler",
+    "daily_integrity_error_handler",
+    "lifespan",
+    "provider_request_error_handler",
+    "shared_work_busy_handler",
+    "workload_middleware",
+]

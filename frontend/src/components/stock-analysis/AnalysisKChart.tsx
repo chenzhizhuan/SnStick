@@ -109,6 +109,10 @@ interface Props {
   onDateClick?: (date: string) => void
   height?: number
   className?: string
+  /** 标的/数据范围标识 (换股时重建图表实例用) */
+  scopeKey?: string
+  /** 价格小数位, 按资产类型传入 (股票 2 / ETF 3 等), 默认 2 */
+  precision?: number
 }
 
 const VOL_PANE_H = 90
@@ -125,6 +129,7 @@ export function AnalysisKChart({
   onDateClick,
   height = 460,
   className,
+  precision = 2,
 }: Props) {
   const chartRef = useRef<HTMLDivElement>(null)
   const chartInstRef = useRef<ECharts | null>(null)
@@ -729,6 +734,7 @@ export function AnalysisKChart({
       {/* 价位统计面板:把当前开启的点位按"压力 / 支撑"结构化列出 */}
       {levels && (
         <LevelOverview
+          precision={precision}
           levels={levels}
           activeTypes={activeTypes}
           pivotRank={pivotRank}
@@ -743,8 +749,9 @@ export function AnalysisKChart({
 
 // ===== 价位统计面板(图表下方,结构化文本展示) =====
 function LevelOverview({
-  levels, activeTypes, pivotRank, close, hoveredKey, onHover,
+  levels, activeTypes, pivotRank, close, hoveredKey, onHover, precision,
 }: {
+  precision: number
   levels: Record<LevelType, PriceLevel[]>
   activeTypes: Set<LevelType>
   pivotRank: 1 | 2 | 3
@@ -807,7 +814,7 @@ function LevelOverview({
       {/* 当前价 */}
       <div className="sm:col-span-2 flex items-center gap-2 pb-1 border-b border-border/30 mb-0.5">
         <span className="text-[10px] text-muted">当前价</span>
-        <span className="text-xs font-mono font-medium text-foreground">{cur.toFixed(2)}</span>
+        <span className="text-xs font-mono font-medium text-foreground">{cur.toFixed(precision)}</span>
       </div>
       {/* 压力位(从近到远,即从低到高)倒序展示:最高的在最上 */}
       {resistances.length > 0 && (
