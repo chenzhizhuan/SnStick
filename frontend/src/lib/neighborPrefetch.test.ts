@@ -104,3 +104,33 @@ test('prefetch reuses a fresh cache entry without another network request', asyn
     assert.equal(requests, 0)
   } finally { stop(); client.clear() }
 })
+
+test('delayMs postpones initial prefetch so debounced foreground work can claim priority', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  const calls: string[] = []
+  const stop = scheduleNeighborPrefetch(client, 'current', [
+    async () => { calls.push('delayed') },
+  ], 40)
+  try {
+    await tick()
+    assert.deepEqual(calls, [])
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.deepEqual(calls, ['delayed'])
+  } finally { stop(); client.clear() }
+})
+
+test('the indicator library loads before prefetch even though its cache key is shared by all symbols', async () => {
+  const client = new QueryClient()
+  const library = deferred()
+  const observer = new QueryObserver(client, { queryKey: ['chart-indicators'], queryFn: async () => { await library.promise; return [] } })
+  const unsubscribe = observer.subscribe(() => {})
+  let started = false
+  const stop = scheduleNeighborPrefetch(client, 'current', [async () => { started = true }])
+  try {
+    await tick()
+    assert.equal(started, false)
+    library.resolve()
+    await tick()
+    assert.equal(started, true)
+  } finally { stop(); unsubscribe(); client.clear() }
+})

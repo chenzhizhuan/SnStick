@@ -21,7 +21,7 @@ import yaml
 from app.config import settings
 from app import secrets_store
 
-from .capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.capability_set import Cap, CapabilityLimits, CapabilitySet
 
 logger = logging.getLogger(__name__)
 
@@ -666,5 +666,7 @@ def base_tier_name() -> str:
 
     供 client 层判断"是否走 free-api 服务器"(none/free → free 服务器)。
     """
-    label = tier_label()
+    label = (tier_label() or "").strip()
+    if not label:
+        return "none"
     return label.split()[0].split("+")[0].strip().lower()

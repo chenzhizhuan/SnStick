@@ -10,8 +10,9 @@
  */
 import type { ReactNode } from 'react'
 import { fmtPrice, fmtPct, fmtBigNum, fmtVolume, priceColorClass, cnDateFromUtc, pricePrecision } from '@/lib/format'
-import type { ColumnConfig } from '@/lib/list-columns'
-import { NUM_CELL_CLASS } from '@/lib/stock-table'
+import type { ColumnConfig, ComputedColumnConfig, ComputedColumnPart } from '@/lib/list-columns'
+import { getSortValue, NUM_CELL_CLASS } from '@/lib/stock-table'
+import { resolveDisplayValue, displayToneClass, parseComputedTemplate, computedPartValue, resolveComputedPart } from '@/lib/column-display'
 
 // ===== 板块标识（自选/策略页统一口径） =====
 
@@ -55,6 +56,13 @@ export function renderBuiltinDataCell(r: any, col: ColumnConfig, assetType: stri
 
   const numCls = `${alignTdClass(col.align)} ${NUM_CELL_CLASS}`
   const digits = pricePrecision(assetType)
+
+  // 列配置了显示规则 (表达式/着色): 统一按数值套用规则, 不再走该列的专用格式。
+  // 规则不适用 (值缺失/非数值) 时落回下面的默认渲染, 仍显示 "—"
+  if (col.displayRule) {
+    const ruled = resolveDisplayValue(getSortValue(r, col), col)
+    if (ruled) return <td key={col.id} className={`${numCls} ${displayToneClass(ruled.tone)}`}>{ruled.text}</td>
+  }
 
   switch (key) {
     // 价格
@@ -177,6 +185,31 @@ export function renderBuiltinDataCell(r: any, col: ColumnConfig, assetType: stri
     default:
       return <td key={col.id} className={`${alignTdClass(col.align)} text-muted`}>—</td>
   }
+}
+
+/** 列表与详情共用模板和显示规则，数据由各自的行或信息条提供。 */
+export function renderComputedValue(
+  config: ComputedColumnConfig,
+  columns: ColumnConfig[],
+  read: (part: ComputedColumnPart) => unknown,
+): ReactNode {
+  const segments = parseComputedTemplate(config)
+  if (!segments.some(s => s.kind === 'part')) return <span className="text-muted">—</span>
+  return segments.map((seg, i) => {
+    if (seg.kind === 'text') return <span key={i}>{seg.text}</span>
+    const refCol = columns.find(c => c.id === seg.part.columnId)
+    const resolved = resolveComputedPart(read(seg.part), refCol)
+    return <span key={i} className={displayToneClass(resolved.tone)}>{resolved.text}</span>
+  })
+}
+
+export function renderComputedCell(r: any, col: ColumnConfig, columns: ColumnConfig[]): ReactNode | null {
+  if (col.source.type !== 'computed' || !col.computedConfig) return null
+  return (
+    <td key={col.id} className={`${alignTdClass(col.align)} ${NUM_CELL_CLASS}`}>
+      {renderComputedValue(col.computedConfig, columns, part => computedPartValue(r, part))}
+    </td>
+  )
 }
 
 /** 根据列对齐返回 td 基础 class（不含 num 样式） */

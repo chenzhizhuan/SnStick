@@ -235,3 +235,114 @@ it('keeps the chart and editor available when migration cannot be saved and clea
   expect(calls.save).toHaveBeenCalledTimes(2)
   expect(calls.evaluate).toHaveBeenCalledOnce()
 })
+
+it('preserves subplot height during symbol switch evaluation and reuses cached symbols without delay', async () => {
+  const macd = newChartIndicator('macd'), rsi = newChartIndicator('rsi')
+  library.definitions = [macd, rsi]
+  library.views.daily = [macd, rsi].map(d => ({ id: d.id, parameters: {} }))
+  const pending: { body: IndicatorEvaluationRequest; resolve: (result: IndicatorEvaluation) => void }[] = []
+  calls.evaluate.mockImplementation((body: IndicatorEvaluationRequest) => new Promise(resolve => pending.push({ body, resolve })))
+
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <CustomDaily symbol="000001.SZ" data={rows} indicatorRows={rows} height={380} />
+  </QueryClientProvider>))
+  await settle(() => expect(pending).toHaveLength(1))
+  // 评估完成前主图高度不拉伸，未到位副图通过 reservedBottomSpace 占位保持总高度一致
+  expect(props().height).toBe(380)
+  expect(props().reservedBottomSpace).toBe(2 * CHART_LAYOUT.subPaneSlot)
+  await act(async () => pending[0].resolve(response(pending[0].body)))
+  await settle(() => expect(props().customIndicatorValues?.results).toHaveLength(2))
+  expect(props().height).toBe(380 + 2 * CHART_LAYOUT.subPaneSlot)
+  expect(props().reservedBottomSpace).toBe(0)
+
+  // 切到新股：等待新指标返回期间主图保持 380、总占用高度保持不变
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <CustomDaily symbol="600519.SH" data={rows} indicatorRows={rows} height={380} />
+  </QueryClientProvider>))
+  expect(props().symbol).toBe('600519.SH')
+  expect(props().height).toBe(380)
+  expect(props().reservedBottomSpace).toBe(2 * CHART_LAYOUT.subPaneSlot)
+  await settle(() => expect(pending).toHaveLength(2))
+  expect(props().height + props().reservedBottomSpace).toBe(380 + 2 * CHART_LAYOUT.subPaneSlot)
+
+  // 切回已缓存股票：直接命中缓存，不重复发起 evaluate 且立即恢复指标
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <CustomDaily symbol="000001.SZ" data={rows} indicatorRows={rows} height={380} />
+  </QueryClientProvider>))
+  expect(props().customIndicatorValues?.results).toHaveLength(2)
+  expect(props().height).toBe(380 + 2 * CHART_LAYOUT.subPaneSlot)
+  expect(props().reservedBottomSpace).toBe(0)
+  expect(calls.evaluate).toHaveBeenCalledTimes(2)
+})
+
+it('分钟 K 模式下从 ResampledMinuteBar 的 date 提取时间并以 timeframe=minute 与 period_code 重算指标', async () => {
+  const macd = newChartIndicator('macd')
+  library.definitions = [macd]
+  library.views.daily = [{ id: macd.id, parameters: {} }]
+  const resampledMinuteRows = [
+    { date: '2026-12-09 09:35:00', open: 10.0, high: 10.2, low: 9.9, close: 10.1, volume: 100, bar_start_time: '2026-12-09 09:30:00', bar_end_time: '2026-12-09 09:35:00', bar_count: 5 },
+    { date: '2026-12-09 09:40:00', open: 10.1, high: 10.4, low: 10.0, close: 10.3, volume: 200, bar_start_time: '2026-12-09 09:36:00', bar_end_time: '2026-12-09 09:40:00', bar_count: 5 },
+  ]
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <CustomDaily
+      symbol="600519.SH"
+      timeMode="minute"
+      periodCode={1}
+      data={resampledMinuteRows}
+      indicatorRows={resampledMinuteRows}
+      height={420}
+    />
+  </QueryClientProvider>))
+
+  await settle(() => expect(calls.evaluate).toHaveBeenCalledOnce())
+  const req = calls.evaluate.mock.calls[0][0] as IndicatorEvaluationRequest
+  expect(req.symbol).toBe('600519.SH')
+  expect(req.timeframe).toBe('minute')
+  expect(req.period_code).toBe(1)
+  expect(req.rows.map(r => r.time)).toEqual(['2026-12-09 09:35:00', '2026-12-09 09:40:00'])
+  await settle(() => expect(props().customIndicatorValues?.results).toHaveLength(1))
+})
+
+it.each([
+  { label: '当日日线', active: true, today: true, visible: true, polls: true },
+  { label: '历史日线', active: true, today: false, visible: true, polls: false },
+  { label: '无扩展字段', active: false, today: true, visible: true, polls: false },
+  { label: '扩展指标隐藏', active: true, today: true, visible: false, polls: false },
+])('收盘后只刷新正在显示的当日扩展指标，K 线不变也能切到归档值 ($label)', async ({ active, today, visible, polls }) => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-01-05T15:08:00+08:00'))
+    const d = newChartIndicator('macd'), ma = newChartIndicator()
+    if (active) d.external_fields = [{ alias: 'FLOW', config_id: 'flow', field: '主力净流入' }]
+    library.definitions = [ma, d]
+    library.views.daily = [{ id: ma.id, parameters: {} }, { id: d.id, parameters: {}, visible }]
+    const bars = today ? [...rows, { ...rows[3], date: '2026-01-05' }] : rows
+    let net = 3
+    calls.evaluate.mockImplementation(async body => {
+      const output = response(body)
+      output.results[1].outputs[0].values = body.rows.map(() => net)
+      return output
+    })
+    const tick = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
+    await render('000001.SZ', bars)
+    await tick(10)
+    await tick(100)
+    await tick(10)
+    expect(calls.evaluate).toHaveBeenCalledOnce()
+    if (polls) expect(props().customIndicatorValues.results[1].outputs[0].values.at(-1)).toBe(3)
+    net = -1.5
+    await tick(60_000)
+    expect(calls.evaluate).toHaveBeenCalledOnce()
+    await tick(60_000)
+    await tick(20)
+    expect(calls.evaluate).toHaveBeenCalledTimes(polls ? 2 : 1)
+    if (polls) expect(props().customIndicatorValues.results[1].outputs[0].values.at(-1)).toBe(-1.5)
+    vi.setSystemTime(new Date('2026-01-05T16:01:00+08:00'))
+    await tick(65_000)
+    const stopped = calls.evaluate.mock.calls.length
+    await tick(120_000)
+    expect(calls.evaluate).toHaveBeenCalledTimes(stopped)
+  } finally {
+    vi.useRealTimers()
+  }
+})

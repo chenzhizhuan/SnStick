@@ -22,6 +22,7 @@ import pyarrow.parquet as pq
 from app.backtest.candidates import CandidateStore
 from app.backtest.mining import compute_candidate_signature, evaluate_candidate_gate
 from app.factors.registry import missing_factor_ids
+from app.services.fs_utils import link_or_create_exclusive
 from app.services.mining_jobs import SUCCESS_RUN_STATUSES, MiningRunStore
 from app.services.mining_schedule import verify_mining_factor_snapshot
 from app.strategy.ai_generator import AIStrategyGenerator
@@ -324,7 +325,7 @@ class MiningCandidateService:
         try:
             parquet = pq.ParquetFile(path)
             metadata = parquet.metadata
-            schema = pl.read_parquet_schema(path)
+            schema = pl.scan_parquet(path, glob=False).collect_schema()
         except Exception as exc:
             raise RuntimeError("failed to read mining candidates artifact") from exc
         if metadata is None or metadata.num_rows > _MAX_ARTIFACT_ROWS:
@@ -352,7 +353,7 @@ class MiningCandidateService:
             )
         try:
             return pl.read_parquet(
-                path, columns=[name for name in _ARTIFACT_SCHEMA if name in schema]
+                path, glob=False, columns=[name for name in _ARTIFACT_SCHEMA if name in schema]
             )
         except Exception as exc:
             raise RuntimeError("failed to read mining candidates artifact") from exc
@@ -746,11 +747,11 @@ class MiningCandidateService:
                 stream.flush()
                 os.fsync(stream.fileno())
             try:
-                os.link(temporary, path)
-            except FileExistsError as exc:
-                raise ValueError(f"strategy path already exists: {strategy_id}") from exc
+                published = link_or_create_exclusive(temporary, path)
             except OSError as exc:
                 raise RuntimeError("failed to create strategy source") from exc
+            if not published:
+                raise ValueError(f"strategy path already exists: {strategy_id}")
             linked = True
             self._fsync_directory(path.parent)
             try:

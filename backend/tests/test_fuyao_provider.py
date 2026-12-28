@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import calendar
 import itertools
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import polars as pl
 import pytest
 
+from app import market_time
 from app.data_providers.base import ProviderRequestError
 from app.plugins.fuyao import client as fc
 from app.plugins.fuyao import provider as fp
@@ -133,6 +134,14 @@ def test_missing_change_amount_derived_from_prices(monkeypatch):
     provider, _ = _provider_with(monkeypatch, [[_row(price_change=None)]])
     r = provider.get_realtime()[0]
     assert r["change_amount"] == pytest.approx(1480.0 - 1455.0)
+
+
+def test_snapshot_with_zero_last_price_does_not_invent_a_loss(monkeypatch):
+    row = _row(last_price=0, price_change=None, price_change_ratio_pct=None)
+    provider, _ = _provider_with(monkeypatch, [[row]])
+    record = provider.get_realtime()[0]
+    assert record["change_amount"] is None
+    assert record["change_pct"] is None
 
 
 def test_row_without_thscode_dropped(monkeypatch):
@@ -294,11 +303,14 @@ def _index_provider_with(monkeypatch, **kwargs):
     return FuyaoProvider(), fake
 
 
-def test_realtime_indices_maps_and_keeps_volume_unit(monkeypatch):
-    """指数快照 → realtime record; volume 无股→手口径, 直接透传。"""
+@pytest.mark.parametrize(("volume", "lots"), [
+    (53_684_841_000, 536_848_410), (12345, 123), (0, 0), (None, None), ("NaN", None), ("Infinity", None),
+])
+def test_realtime_indices_convert_shares_to_lots(monkeypatch, volume, lots):
+    """#538 指数和 A 股共用 PriceSnapshotItem。成交量从股转手，金额仍为元。"""
     provider, fake = _index_provider_with(
         monkeypatch,
-        rows=[_row("000001.SH", volume=576656606, price_change_ratio_pct=0.86)],
+        rows=[_row("000001.SH", volume=volume, turnover=8e11, price_change_ratio_pct=0.86)],
         server_ts=1787542612000,
     )
     records = provider.get_realtime_indices(["000001.SH", "399001.SZ"])
@@ -308,7 +320,8 @@ def test_realtime_indices_maps_and_keeps_volume_unit(monkeypatch):
     assert r["symbol"] == "000001.SH"
     assert r["change_pct"] == pytest.approx(0.0086)
     assert r["timestamp"] == 1787542612000
-    assert r["volume"] == 576656606  # 不做 /100
+    assert r["volume"] == lots
+    assert r["amount"] == 8e11
 
 
 def test_realtime_indices_skips_bj_symbols(monkeypatch):
@@ -411,7 +424,9 @@ def test_loader_probe_plugin_key_dispatch(monkeypatch):
         provider_mod, "probe_api_key", lambda key: (True, "ok") if key == "good" else (False, "bad")
     )
     assert loader.probe_plugin_key("fuyao", "good") == (True, "ok")
-    assert loader.probe_plugin_key("fuyao", "bad") == (False, "bad")
+    assert loader.probe_plugin_key("fuyao", "rejected-key") == (False, "bad")
+    monkeypatch.setattr(provider_mod, "probe_api_key", lambda key: (True, None))
+    assert loader.probe_plugin_key("fuyao", "good") == (True, "")
 
 
 def test_loader_probe_plugin_key_unsupported_plugin(monkeypatch):
@@ -423,9 +438,9 @@ def test_loader_probe_plugin_key_unsupported_plugin(monkeypatch):
         lambda name: {"name": name} if name == "no_key_plugin" else None,
     )
     ok, reason = loader.probe_plugin_key("no_key_plugin", "x")
-    assert ok is False and "不支持" in reason
+    assert ok is None and "不支持" in reason
     ok, reason = loader.probe_plugin_key("no_such_plugin", "x")
-    assert ok is False and "不存在" in reason
+    assert ok is None and "不存在" in reason
 
 
 # ---- 保存/清除端点 (直接调用 handler, 先探后存语义) ----
@@ -1159,6 +1174,25 @@ def test_adj_dividend_factor_derivation(monkeypatch):
     row = df.row(0, named=True)
     assert row["trade_date"] == date(2026, 6, 12)
     assert row["ex_factor"] == pytest.approx(32.8 / 32.12)
+
+
+def test_adj_events_use_beijing_date_when_host_is_a_day_behind(monkeypatch):
+    class HostClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            instant = cls(2026, 6, 12, 1, 45, tzinfo=UTC)
+            if tz is None:
+                return instant.astimezone(timezone(timedelta(hours=-7))).replace(tzinfo=None)
+            return instant.astimezone(tz)
+
+    monkeypatch.setattr(fp, "datetime", HostClock)
+    monkeypatch.setattr(market_time, "datetime", HostClock)
+    events = [("600519.SH", date(2026, 6, day), 0.68, 0.0, 0.0, 0.0) for day in (12, 13)]
+    bars = {"600519.SH": [_bar(date(2026, 6, 11), 32.8), _bar(date(2026, 6, 12), 32.0)]}
+    provider = _adj_provider(monkeypatch, events, bars)
+    df = provider.get_adj_factors(["600519.SH"], None, None)
+    assert df["trade_date"].to_list() == [date(2026, 6, 12)]
+    assert df["ex_factor"][0] == pytest.approx(32.8 / 32.12)
 
 
 def test_adj_output_keeps_event_details(monkeypatch):
