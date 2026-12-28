@@ -10,6 +10,8 @@ import { usePreferences } from '@/lib/useSharedQueries'
 import { cn } from '@/lib/cn'
 import { MiniIntraday, type MiniIntradayComparisonPoint } from '@/components/stock-table/MiniIntraday'
 import type { FrontendSlotContextMap } from '@/extensions/types'
+// 本组件的类名依赖 sidebar.css；品牌分支的 Layout 可能不导入它，这里自带样式依赖。
+import '@/components/navigation/sidebar.css'
 
 type MarketSlotProps = FrontendSlotContextMap['layout.market.extra']
 
@@ -99,7 +101,7 @@ export function SidebarIndexIntraday({
 
   if (!activeItem) {
     return (
-      <div className="tsp-sidebar-indices" aria-label="四大指数" role="group">
+      <div className="tsp-sidebar-indices tsp-sidebar-index-intraday" aria-label="四大指数" role="group">
         {indexes.map(item => {
           const q = item.quote
           const value = q?.last_price ?? q?.close
@@ -170,7 +172,7 @@ export function SidebarIndexIntraday({
 
   return (
     <div
-      className="mt-1.5 border-t border-[var(--sidebar-line)] pt-1.5"
+      className="tsp-sidebar-index-intraday mt-1.5 border-t border-[var(--sidebar-line)] pt-1.5"
       aria-label={`${activeItem.name}日内分时`}
     >
       <div className="flex items-center gap-1">
