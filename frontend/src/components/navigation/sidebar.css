@@ -1,6 +1,12 @@
+/* Var scope hooks: the sidebar containers, plus the standalone index-quotes roots.
+   The SidebarIndexIntraday extension may mount outside .tsp-sidebar (brand branches
+   keep a legacy Tailwind layout), so .tsp-sidebar-indices / -index-intraday carry
+   the vars themselves to keep colors working everywhere. */
 .tsp-sidebar,
 .tsp-nav-flyout,
-.tsp-sidebar-trigger {
+.tsp-sidebar-trigger,
+.tsp-sidebar-indices,
+.tsp-sidebar-index-intraday {
   --sidebar-surface: #f6f7f9;
   --sidebar-panel: #fff;
   --sidebar-line: #dfe1e7;
@@ -14,7 +20,7 @@
   --sidebar-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-html.dark :is(.tsp-sidebar, .tsp-nav-flyout, .tsp-sidebar-trigger) {
+html.dark :is(.tsp-sidebar, .tsp-nav-flyout, .tsp-sidebar-trigger, .tsp-sidebar-indices, .tsp-sidebar-index-intraday) {
   --sidebar-surface: #17191d;
   --sidebar-panel: #202229;
   --sidebar-line: #30333b;
