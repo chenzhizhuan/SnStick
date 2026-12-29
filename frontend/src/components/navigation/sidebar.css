@@ -358,7 +358,7 @@ html.dark :is(.tsp-sidebar, .tsp-nav-flyout, .tsp-sidebar-trigger, .tsp-sidebar-
 .tsp-sidebar-indices {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
+  gap: 4px;
   margin-top: 8px;
   padding-block-start: 8px;
   border-block-start: 1px solid var(--sidebar-line);
@@ -370,10 +370,10 @@ html.dark :is(.tsp-sidebar, .tsp-nav-flyout, .tsp-sidebar-trigger, .tsp-sidebar-
   grid-template-areas:
     'name pct'
     'value value';
-  gap: 1px 6px;
+  gap: 1px 4px;
   min-width: 0;
   align-items: center;
-  padding: 5px 7px 6px;
+  padding: 5px 6px 6px;
   border-radius: 6px;
   background: var(--sidebar-panel);
   font-size: 0.6875rem;
@@ -381,7 +381,11 @@ html.dark :is(.tsp-sidebar, .tsp-nav-flyout, .tsp-sidebar-trigger, .tsp-sidebar-
   transition: background-color 140ms var(--sidebar-ease);
 }
 
-.tsp-sidebar-index-name { grid-area: name; }
+.tsp-sidebar-index-name {
+  grid-area: name;
+  /* 10px + 收紧内距: 单卡内容区 ~85px, 需容下 4 字名称 + "+0.00%" 不截断 */
+  font-size: 0.625rem;
+}
 
 .tsp-sidebar-index-pct {
   grid-area: pct;
