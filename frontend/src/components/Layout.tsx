@@ -104,7 +104,8 @@ function fmtIndexPct(v: number | null | undefined) {
 function indexPctClass(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return 'tsp-sidebar-note'
   const n = Number(v)
-  if (n === 0) return 'text-foreground'
+  // 四舍五入后为 0.00% 的微小涨跌按中性色显示, 避免显示 +0.00% 却标红/绿
+  if (Math.abs(n) < 0.005) return 'text-foreground'
   return n > 0 ? 'tsp-sidebar-rise' : 'tsp-sidebar-fall'
 }
 
